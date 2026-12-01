@@ -39,6 +39,12 @@
 .cal-ann-more{display:flex;gap:12px;align-items:flex-start;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .cal-ann-more p{flex:1;margin:0;white-space:pre-line;color:var(--muted);font-size:14px}
 .cal-ann-more .flyer{margin-left:auto}
+.svc-bar{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px}
+.svc-chip{border:1.5px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.svc-chip.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
+.svc-chip.svc-add{border-style:dashed;border-color:var(--accent);color:var(--accent);background:transparent}
+.svc-ask{margin:0 0 12px}.svc-ask-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.svc-ask-row select,.svc-ask-row input{flex:1 1 160px}
+.svc-h{margin:14px 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 </style>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -687,7 +693,7 @@ const CONFIG = {
 
 const onAppHost = !CONFIG.appHosts || CONFIG.appHosts.some(h => h.startsWith(".") ? location.hostname.endsWith(h) : location.hostname === h);
 // Bump together with CACHE in sw.js whenever the app changes.
-const APP_VERSION = "160";
+const APP_VERSION = "161";
 const DEMO = !CONFIG.clientId || /[?&]demo\b/.test(location.search) || !onAppHost;
 const SCOPES = ["User.Read", "User.ReadBasic.All", "Sites.ReadWrite.All"];
 
@@ -1517,9 +1523,9 @@ function calAnnCard(a){
 }
 function eventsOn(k){
   const md = k.slice(5);
-  const a = assignments().filter(i => approved(i) && i.date === k).sort((x, y) => Number(x.id) - Number(y.id));   // same order as the SharePoint list
+  const a = assignments().filter(i => approved(i) && (i.date === k && inSvc(i, svcNow(k)))).sort((x, y) => Number(x.id) - Number(y.id));   // same order as the SharePoint list
   const b = S.items.filter(i => isProfile(i) && !i.gone && i.birthday && i.birthday.slice(5) === md);
-  const none = S.items.some(i => i.date === k && lc(i.category) === lc(CONFIG.noServiceCategory));
+  const none = S.items.some(i => (i.date === k && inSvc(i, svcNow(k))) && lc(i.category) === lc(CONFIG.noServiceCategory));
   return { a, b, none, n: annsOn(k) };
 }
 /* Calendar roster: photo squares or a list, picked with two icons beside the day's heading (remembered per phone). */
@@ -1577,7 +1583,7 @@ function viewCalendar(){
       ${ev.none ? `<div class="no-service"><span aria-hidden="true">❌</span> No Service</div>` : ""}
       ${ev.n.length ? `<div class="cal-anns">${ev.n.map(calAnnCard).join("")}</div>` : ""}
       ${bdayRows ? `<div class="list" style="margin-bottom:10px">${bdayRows}</div>` : ""}
-      ${team ? servingHead() + bySection(ev.a, part => rosterBlock(part), "cal") : (bdayRows || ev.none || ev.n.length ? "" : `<div class="empty">No events scheduled.</div>`)}
+      ${team ? servingHead() + bySvc(ev.a, l => bySection(l, part => rosterBlock(part), "cal")) : (bdayRows || ev.none || ev.n.length ? "" : `<div class="empty">No events scheduled.</div>`)}
     </section>`;
 }
 
@@ -1661,7 +1667,7 @@ function safeStyle(n, style, renameTo){
 
 function backBar(title){ return `<div class="page-h"><button class="back" data-act="back">${ICON.back}Back</button></div><div class="page-h"><h1>${esc(title)}</h1></div>`; }
 
-function notesRecord(k){ return S.items.find(i => i.date === k && i.role === CONFIG.notesRole); }
+function notesRecord(k){ return S.items.find(i => (i.date === k && inSvc(i, svcNow(k))) && i.role === CONFIG.notesRole); }
 /* Remembers the Production Notes text each date looked like the last time this device's viewer opened it,
    so the Home shortcut's red dot can tell a fresh edit from one already seen. Per-device, like other local prefs. */
 function markNotesSeen(k, notes){
@@ -1706,7 +1712,7 @@ function viewNotes(){
 
 function viewTeam(){
   const k = S.arg;
-  const list = assignments().filter(i => i.date === k && approved(i)).sort((x, y) => Number(x.id) - Number(y.id));
+  const list = assignments().filter(i => (i.date === k && inSvc(i, svcNow(k))) && approved(i)).sort((x, y) => Number(x.id) - Number(y.id));
   return `${backBar("Serving Team")}<p class="sub" style="margin-top:-12px">${esc(fmtLong(k))}</p>
     ${list.length ? `<div class="roster">${list.map(i => tile(i, i.role, "member-of", i.id)).join("")}</div>`
       : `<div class="empty">No one is confirmed for this date yet.</div>`}`;
@@ -1788,7 +1794,7 @@ function viewAbsence(){
         <div class="grid7">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<div class="dowh">${x}</div>`).join("")}${cells}</div>
         <div class="picked">${picked.length ? picked.map(k => `<button type="button" class="chip" data-act="abs-pick" data-date="${k}" aria-label="Remove ${esc(fmtLong(k))}">${esc(fmtShort(k))} <span aria-hidden="true">×</span></button>`).join("") : `<span class="hint">No dates picked yet.</span>`}</div>
       </div>
-      ${upcoming.length ? `<div class="field"><span class="label">Already Sent</span><div class="picked">${upcoming.map(k => { const r = absencesOf(p).find(i => i.date === k); return `<button type="button" class="chip sent" data-act="abs-cancel" data-id="${esc(r.id)}" aria-label="Cancel time off on ${esc(fmtLong(k))}">${esc(fmtShort(k))} <span aria-hidden="true">×</span></button>`; }).join("")}</div>
+      ${upcoming.length ? `<div class="field"><span class="label">Already Sent</span><div class="picked">${upcoming.map(k => { const r = absencesOf(p).find(i => (i.date === k && inSvc(i, svcNow(k)))); return `<button type="button" class="chip sent" data-act="abs-cancel" data-id="${esc(r.id)}" aria-label="Cancel time off on ${esc(fmtLong(k))}">${esc(fmtShort(k))} <span aria-hidden="true">×</span></button>`; }).join("")}</div>
       ${S.absConfirm && absencesOf(p).some(i => i.id === S.absConfirm) ? (() => { const r = absencesOf(p).find(i => i.id === S.absConfirm), busy = S.busy.has(r.id); return `<div class="abs-confirm">Cancel ${other ? esc(pFirst) + "’s" : "your"} time off on ${esc(fmtShort(r.date))}?
         <button type="button" class="btn decline-soft" data-act="abs-cancel-yes" data-id="${esc(r.id)}" ${busy?"disabled":""}>${busy ? "Canceling…" : "Yes, Cancel It"}</button>
         <button type="button" class="btn" data-act="abs-cancel-keep">Keep It</button></div>`; })() : ""}</div>` : ""}
@@ -1929,6 +1935,7 @@ function adminNoService(k, rows){
 }
 /* Template: add a row for each standard position the date doesn't have yet. */
 function templateCategory(rows){
+  if (svcNow(S.adminDate)) return svcNow(S.adminDate);
   const n = {};
   rows.filter(i => !isNoService(i) && svcFilled(i.category) && !NOT_A_SERVICE.includes(i.category)).forEach(i => { n[i.category] = (n[i.category] || 0) + 1; });
   return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || CONFIG.templateDefaultCategory;
@@ -2017,14 +2024,58 @@ function adminPickField(){
 }
 const adminDateList = base => [...new Set([...base, ...(S.adminExtra ? [S.adminExtra] : [])])].sort();
 
+/* ---------- More than one service on a day (Dec 1, 2026) ----------
+   A "service" is a Service Category on a date (e.g. Dec 6: Sunday Morning and Sunday Evening). On Edit Schedule a day
+   with two services gets a chip per service and only the picked service's people are shown, edited and added
+   (svcNow(k) is the picked one; every "rows on this date" filter in the app also checks inSvc). "＋ Add Service" adds
+   another one. RCI Serve's church calendar can add a service for every team: it writes one blank "marker" row
+   (date + Service Category, nothing else), which isn't shown as a card. The Calendar lists each service under its own heading. */
+const isSvcCat = c => { c = String(c || "").trim(); return svcFilled(c) && !NOT_A_SERVICE.includes(c) && lc(c) !== lc(CONFIG.noServiceCategory)
+  && lc(c) !== lc(CONFIG.absentCategory || "Absent") && !/^choice \d+$/i.test(c) && !/birthday|coordinator/i.test(c); };
+const svcRank = c => /morning|\ba\.?m\b/i.test(c) ? 0 : /noon|midday|afternoon/i.test(c) ? 1 : /evening|night|\bp\.?m\b/i.test(c) ? 3 : 2;   // earlier in the day first
+const isSvcMarker = i => !!i && isSvcCat(i.category) && !svcFilled(i.fullName) && !svcFilled(i.role) && !i.personId && !i.email && !svcFilled(i.role2) && !svcFilled(i.guestName);
+function svcsOn(k){
+  const list = [];
+  for (const i of S.items){ if (i.date == k && !isProfile(i)){ const c = String(i.category || "").trim(); if (isSvcCat(c) && !list.includes(c)) list.push(c); } }
+  list.sort((a, b) => svcRank(a) - svcRank(b) || a.localeCompare(b));   // services already on the schedule first, then ones just added
+  ((S.svcAdded || {})[k] || []).forEach(c => { if (!list.includes(c)) list.push(c); });
+  return list;
+}
+let svcMemo = { key: "", val: "" };
+function svcNow(k){
+  if (S.svcOff || !(S.view === "admin" || S.calEdit) || k !== S.adminDate) return "";
+  const key = k + "|" + S.items.length + "|" + ((S.svcSel || {})[k] || "") + "|" + ((S.svcAdded || {})[k] || []).join(",") + "|" + S.items.filter(i => i.date == k).map(i => i.category).join(",");
+  if (svcMemo.key === key) return svcMemo.val;
+  const list = svcsOn(k), c = (S.svcSel || {})[k];
+  return (svcMemo = { key, val: list.length > 1 ? (list.includes(c) ? c : list[0]) : (list[0] || "") }).val;
+}
+const inSvc = (i, svc) => !svc || !isSvcCat(i.category) || String(i.category).trim() === svc;
+function svcBar(k){
+  const list = svcsOn(k), cur = svcNow(k);
+  const chips = list.length > 1 || ((S.svcAdded || {})[k] || []).length ? list.map(c => `<button type="button" class="svc-chip ${c === cur ? "on" : ""}" data-act="svc-pick" data-date="${k}" data-svc="${esc(c)}" aria-pressed="${c === cur}">${esc(c)}</button>`).join("") : "";
+  const left = serviceChoices().filter(c => !list.includes(c));
+  const ask = S.svcAsk === k ? `<div class="svc-ask field"><label for="svc-new">Add another service on ${esc(fmtShort(k))}</label>
+      <div class="svc-ask-row"><select id="svc-new">${left.map(c => `<option>${esc(c)}</option>`).join("")}<option value="__other">Other…</option></select>
+      <input id="svc-other" type="text" placeholder="Service name" maxlength="60" hidden>
+      <button type="button" class="btn blue" data-act="svc-add-yes" data-date="${k}">Add</button><button type="button" class="linkbtn" data-act="svc-add-cancel">Cancel</button></div>
+      <span class="hint">Then add people for it like any other service.</span></div>` : "";
+  return `<div class="svc-bar" role="group" aria-label="Services this day">${chips}<button type="button" class="svc-chip svc-add" data-act="svc-add-ask" data-date="${k}">＋ Add Service</button></div>${ask}`;
+}
+function bySvc(items, draw){
+  items = (items || []).filter(i => !isSvcMarker(i));
+  const list = [...new Set(items.map(i => String(i.category || "").trim()).filter(isSvcCat))].sort((a, b) => svcRank(a) - svcRank(b) || a.localeCompare(b));
+  if (list.length < 2) return draw(items);
+  const other = items.filter(i => !isSvcCat(i.category));
+  return list.map(c => `<h3 class="svc-h">${esc(c)}</h3>` + draw(items.filter(i => String(i.category || "").trim() === c))).join("") + (other.length ? draw(other) : "");
+}
 function viewAdmin(){
   if (!isEditor()) return `${backBar("Edit Schedule")}<div class="empty">Only schedule admins can edit the schedule.</div>`;
   const dates = adminDateList(adminDates());
   if (!S.adminDate || !dates.includes(S.adminDate)) S.adminDate = dates[0] || todayKey();
   if (!dates.includes(S.adminDate)) dates.push(S.adminDate);
   const k = S.adminDate;
-  const dayRows = S.items.filter(i => !isProfile(i) && i.date === k);
-  const rows = dayRows.filter(i => !isNoService(i) && !isAbsent(i)).sort((x, y) => Number(x.id) - Number(y.id));   // same order as the SharePoint list
+  const dayRows = S.items.filter(i => !isProfile(i) && (i.date === k && inSvc(i, svcNow(k))));
+  const rows = dayRows.filter(i => !isSvcMarker(i) && !isNoService(i) && !isAbsent(i)).sort((x, y) => Number(x.id) - Number(y.id));   // same order as the SharePoint list
   const chips = dates.map(d => { const x = fromKey(d); return `<button class="date-chip ${d === k ? "on" : ""}" data-act="admin-date" data-date="${d}" aria-pressed="${d === k}"><span>${x.toLocaleDateString(undefined,{weekday:"short"})}</span><b>${x.getDate()}</b><span>${x.toLocaleDateString(undefined,{month:"short"})}</span></button>`; }).join("");
   const card = i => {
     const sid = esc(i.id);
@@ -2048,6 +2099,7 @@ function viewAdmin(){
     <ol class="panel steps"><li>Tap the name (or the <span class="c2-dd inline-dd" aria-hidden="true">${ICON.next}</span> beside it) to choose who serves.</li><li>Change the status to <b>"Published"</b> and hit the <span class="inline-check" aria-label="check">${ICON.check}</span> to save.</li></ol>
     <div class="date-chips" role="group" aria-label="Service dates">${chips}${adminPickChip()}</div>
     ${adminPickField()}
+    ${svcBar(k)}
     ${adminDayHeader(k, dayRows)}
     ${adminNoService(k, dayRows)}
     ${adminTemplate(k, dayRows)}
@@ -2329,6 +2381,17 @@ document.addEventListener("click", async e => {
     }
     case "cat-edit": S.catEdit = b.dataset.date; render(); { const f = $("#cat-pick"); if (f){ f.focus(); try { f.showPicker(); } catch(_){} } } break;
     case "cat-cancel": S.catEdit = null; render(); break;
+    case "svc-pick": S.svcSel = { ...(S.svcSel || {}), [b.dataset.date]: b.dataset.svc }; S.svcAsk = null; S.catEdit = null; render(); break;
+    case "svc-add-ask": S.svcAsk = S.svcAsk === b.dataset.date ? null : b.dataset.date; render(); break;
+    case "svc-add-cancel": S.svcAsk = null; render(); break;
+    case "svc-add-yes": {
+      const k = b.dataset.date, sel = $("#svc-new")?.value || "", c = (sel === "__other" ? ($("#svc-other")?.value || "") : sel).trim().replace(/\s+/g, " ");
+      if (!c){ toast("Choose or type the service first.", true); break; }
+      if (!isSvcCat(c)){ toast("That name can't be used for a service.", true); break; }
+      S.svcAdded = { ...(S.svcAdded || {}) }; S.svcAdded[k] = [...new Set([...(S.svcAdded[k] || []), ...svcsOn(k), c])];
+      S.svcSel = { ...(S.svcSel || {}), [k]: c }; S.svcAsk = null; render();
+      toast(`${c} added for ${fmtShort(k)}. Now add the people serving.`); break;
+    }
     case "no-service": S.noSvcAsk = b.dataset.date; render(); break;
     case "no-service-keep": S.noSvcAsk = null; render(); break;
     case "no-service-yes": {
@@ -2346,7 +2409,7 @@ document.addEventListener("click", async e => {
     case "tpl-yes": {
       if (!isEditor() || S.tplBusy) break;
       const k = b.dataset.date;
-      const rows = S.items.filter(i => !isProfile(i) && i.date === k);
+      const rows = S.items.filter(i => !isProfile(i) && (i.date === k && inSvc(i, svcNow(k))));
       const miss = templateMissing(rows), cat = templateCategory(rows);
       let added = 0;
       try {
@@ -2548,9 +2611,10 @@ document.addEventListener("submit", async e => {
     return;
   }
   if (e.target.id === "catForm"){
+    { const v0 = $("#cat-pick")?.value || ""; if (v0) S.svcSel = { ...(S.svcSel || {}), [e.target.dataset.date]: v0 }; }
     if (!isEditor()) return;
     const k = e.target.dataset.date, v = $("#cat-pick").value.trim().replace(/\s+/g, " "); if (!v) return;
-    const list = S.items.filter(i => !isProfile(i) && i.date === k && !isNoService(i) && !isAbsent(i) && i.category !== v);
+    const list = S.items.filter(i => !isProfile(i) && (i.date === k && inSvc(i, svcNow(k))) && !isNoService(i) && !isAbsent(i) && i.category !== v);
     const btn = e.target.querySelector('button[type="submit"]'); btn.disabled = true; btn.classList.add("busy");
     try {
       for (let n = 0; n < list.length; n += 6)   // a few rows at a time
@@ -2598,7 +2662,7 @@ document.addEventListener("submit", async e => {
       const data = await API.load();
       await Onboarding.load(data.items);
       S.items = data.items;
-      const missing = saved.filter(k => !absencesOf(S.items.find(i => i.id === p.id) || p).some(i => i.date === k));
+      const missing = saved.filter(k => !absencesOf(S.items.find(i => i.id === p.id) || p).some(i => (i.date === k && inSvc(i, svcNow(k)))));
       if (missing.length) toast("Some dates didn't show up in SharePoint: " + missing.map(fmtShort).join(", "), true);
       render();
     } catch(e){}
@@ -2706,6 +2770,7 @@ function annDraftSave(){
   const ev = $("#ann-event"); if (ev) S.annDraft.eventDate = ev.value;
 }
 document.addEventListener("change", async e => {
+  if (e.target.id === "svc-new"){ const o = $("#svc-other"); if (o){ o.hidden = e.target.value !== "__other"; if (!o.hidden) o.focus(); } return; }
   if (e.target.id === "abs-for"){ S.absFor = e.target.value || null; S.abs = null; S.absConfirm = null; S.absenceDone = false; render(); return; }
   if (e.target.id === "admin-pick"){ if (e.target.value){ S.adminExtra = e.target.value; S.adminDate = e.target.value; S.catEdit = null; S.noSvcAsk = null; S.pickOpen = false; render(); } return; }
   const row = e.target.closest(".admin-row");
